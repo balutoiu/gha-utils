@@ -1,0 +1,28 @@
+name: Cleanup Registry
+description: >-
+  Delete the versions of a ghcr.io container package that no kept image needs.
+  It keeps every release, the newest ten release candidates and every manifest
+  and attestation they reference. See cleanup-registry.sh for the rules. It
+  expects docker to be logged in to ghcr.io.
+
+inputs:
+  owner:
+    description: Owner of the package.
+    required: true
+
+  package:
+    description: Name of the container package.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Cleanup registry
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        OWNER: ${{ inputs.owner }}
+        PACKAGE: ${{ inputs.package }}
+      run: |
+        set -eo pipefail
+        "$GITHUB_ACTION_PATH/cleanup-registry.sh" "$OWNER" "$PACKAGE"
