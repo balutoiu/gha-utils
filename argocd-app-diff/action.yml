@@ -5,7 +5,12 @@ description: >-
   review, with apps in argo-cd/apps/<cluster>/<app>.yaml, values in
   argo-cd/helm_values/<cluster>/<app>/ and extras in argo-cd/extras/<cluster>/<app>/.
   A change under charts/<chart>/ diffs every app with a source path of
-  charts/<chart>.
+  charts/<chart>. A source of the repo under review renders at the pull
+  request's branch when it aims at the branch the pull request merges into,
+  and at its own revision otherwise. An app Argo CD doesn't have yet is
+  rendered by Argo CD's own repo-server, run in the job from the argocd
+  binary with the live Argo CD's settings, and shown as the manifests Argo CD
+  would create, with a Secret's values masked.
 
 inputs:
   clusters:
@@ -38,6 +43,11 @@ runs:
         GH_VERSION: v2.106.1
         # renovate: datasource=github-releases depName=yq packageName=mikefarah/yq
         YQ_VERSION: v4.54.3
+        # renovate: datasource=github-releases depName=grpcurl packageName=fullstorydev/grpcurl
+        GRPCURL_VERSION: v1.9.4
+        # The repo-server runs the helm and kustomize that Argo CD bundles: hack/tool-versions.sh at ARGOCD_VERSION.
+        HELM_VERSION: v4.3.2
+        KUSTOMIZE_VERSION: v5.8.3
       run: |
         set -eo pipefail
 
@@ -57,7 +67,22 @@ runs:
 
         curl -fsSL --retry 3 -o "$BIN_DIR/yq" "https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_linux_${ARCH}"
 
+        case "$ARCH" in
+          amd64) GRPCURL_ARCH=x86_64 ;;
+          *) GRPCURL_ARCH=$ARCH ;;
+        esac
+        curl -fsSL --retry 3 "https://github.com/fullstorydev/grpcurl/releases/download/${GRPCURL_VERSION}/grpcurl_${GRPCURL_VERSION#v}_linux_${GRPCURL_ARCH}.tar.gz" \
+          | tar -xzf - -C "$BIN_DIR" grpcurl
+
+        curl -fsSL --retry 3 "https://get.helm.sh/helm-${HELM_VERSION}-linux-${ARCH}.tar.gz" \
+          | tar -xzf - -C "$BIN_DIR" --strip-components 1 "linux-${ARCH}/helm"
+
+        curl -fsSL --retry 3 "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2F${KUSTOMIZE_VERSION}/kustomize_${KUSTOMIZE_VERSION}_linux_${ARCH}.tar.gz" \
+          | tar -xzf - -C "$BIN_DIR" kustomize
+
         chmod +x "$BIN_DIR"/*
+        # The argocd binary runs as the repo-server when called by this name, as in Argo CD's image.
+        ln -sf argocd "$BIN_DIR/argocd-repo-server"
         echo "$BIN_DIR" >> "$GITHUB_PATH"
 
     - name: Login to Argo CD
@@ -84,6 +109,10 @@ runs:
 
           argocd login "${FLAGS[@]}" --name "$NAME" "$SERVER" --username "$USERNAME" --password "$PASSWORD"
           NAMES+=("$NAME")
+
+          SCHEME=https
+          [[ " ${FLAGS[*]} " != *" --plaintext "* ]] || SCHEME=http
+          echo "$NAME $SCHEME://$SERVER" >> "$RUNNER_TEMP/argocd-app-diff/urls"
         done
 
         echo "clusters=${NAMES[*]}" >> "$GITHUB_OUTPUT"
@@ -95,6 +124,8 @@ runs:
         GH_REPO: ${{ github.repository }}
         PR_NUMBER: ${{ inputs.pr_number }}
         ARGOCD_APP_DIFF_CLUSTERS: ${{ steps.login.outputs.clusters }}
+        ARGOCD_APP_DIFF_URLS: ${{ runner.temp }}/argocd-app-diff/urls
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
       run: |
         set -eo pipefail
         "$GITHUB_ACTION_PATH/post-gh-pr-diff-comment.sh" "$PR_NUMBER"

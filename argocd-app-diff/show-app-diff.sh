@@ -7,26 +7,7 @@ if [[ -z $1 ]]; then
     exit 1
 fi
 
-# Reduce a GitHub repo URL to "owner/repo".
-function github_repo_name() {
-    echo $1 | sed -E 's#^(https://github\.com/|git@github\.com:)##; s#\.git$##; s#/$##' | tr '[:upper:]' '[:lower:]'
-}
-
-# Sources from the repo under review render at the PR branch, others at their own revision.
-SELF_REPO=$(github_repo_name "${GITHUB_REPOSITORY:-$(git remote get-url origin)}")
-
-function git_repo_revision() {
-    local repo_url=$1
-    local revision=$2
-    if [[ "$(github_repo_name $repo_url)" = "$SELF_REPO" ]]; then
-        if [[ ! -z $GITHUB_HEAD_REF ]]; then
-            revision="$GITHUB_HEAD_REF"
-        else
-            revision=$(git branch --show-current)
-        fi
-    fi
-    echo $revision
-}
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 ARGO_APP_FILE="$1"
 ARGO_APP_NAME=$(cat $ARGO_APP_FILE | yq '.metadata.name')
