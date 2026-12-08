@@ -96,7 +96,7 @@ done >"$WORK/manifests.yaml"
 
 echo "# $APP_NAME is new: helm template rendered it from the pull request."
 printf '%s\n' "${SOURCES[@]}"
-yq -N 'select(.) |
+yq -N 'select(.) | ((select(.kind == "List") | .items[]) // .) |
     (select(.kind == "Secret" and has("data")) | .data[]) = "++++++++" |
     (select(.kind == "Secret" and has("stringData")) | .stringData[]) = "++++++++" |
     "\n===== " + .apiVersion + " " + .kind + " " + (.metadata.namespace // "") + "/" + .metadata.name + " ======\n" + (to_yaml | sub("(?m)^"; "+"))' \
