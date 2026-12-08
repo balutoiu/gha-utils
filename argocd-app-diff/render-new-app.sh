@@ -84,7 +84,7 @@ for ((i = 0; i < COUNT; i++)); do
         git_tree "$REPO_URL" "$REVISION" "$WORK/src/$i"
         DIR="$WORK/src/$i/$SOURCE_PATH"
         if [[ -f $DIR/Chart.yaml ]]; then
-            helm template "$RELEASE" "$DIR" --dependency-update "${ARGS[@]}"
+            helm template "$RELEASE" "$DIR" "${ARGS[@]}"
         else
             DEPTH=(-maxdepth 1)
             [[ $(source_field $i directory.recurse) != true ]] || DEPTH=()
@@ -96,7 +96,7 @@ done >"$WORK/manifests.yaml"
 
 echo "# $APP_NAME is new: helm template rendered it from the pull request."
 printf '%s\n' "${SOURCES[@]}"
-yq -N 'select(.) | ((select(.kind == "List") | .items[]) // .) |
+yq -N 'select(.) | ((select(.kind | test("List$")) | .items[]) // .) |
     (select(.kind == "Secret" and has("data")) | .data[]) = "++++++++" |
     (select(.kind == "Secret" and has("stringData")) | .stringData[]) = "++++++++" |
     "\n===== " + .apiVersion + " " + .kind + " " + (.metadata.namespace // "") + "/" + .metadata.name + " ======\n" + (to_yaml | sub("(?m)^"; "+"))' \
