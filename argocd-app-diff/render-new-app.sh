@@ -8,12 +8,13 @@
 # Env:   ARGOCD_EXTRA_OPTS  argocd flags that pick the Argo CD, such as --argocd-context horizon
 #        ARGOCD_URL         that Argo CD's http(s)://<host>[:<port>], for its settings
 #        GH_TOKEN           reads the repo under review
+#        ARGOCD_PROTO_DIR   the repo-server's protos and those they import, as action.yml fetches them
 # Needs on PATH: argocd, argocd-repo-server (a link to argocd), grpcurl, helm, kustomize, git, yq, curl.
 # Exit: 10 rendered, anything else an error.
 set -eo pipefail
 
-if [[ -z $1 || -z $ARGOCD_URL ]]; then
-    echo "Usage: ARGOCD_URL=<url> $0 <path-to-argo-app-file>"
+if [[ -z $1 || -z $ARGOCD_URL || -z $ARGOCD_PROTO_DIR ]]; then
+    echo "Usage: ARGOCD_URL=<url> ARGOCD_PROTO_DIR=<dir> $0 <path-to-argo-app-file>"
     exit 1
 fi
 
@@ -150,7 +151,8 @@ for ((i = 0; i < SOURCE_COUNT; i++)); do
             "installationID": ($settings.installationID // "")
         }' "$APP_FILE")
     # The request holds the token and the answer a Secret's values, so both stay in pipes and variables.
-    if ! RESPONSE=$(printf '%s' "$REQUEST" | grpcurl -plaintext -max-msg-sz 268435456 -d @ "$REPO_SERVER" repository.RepoServerService/GenerateManifest 2>&1); then
+    if ! RESPONSE=$(printf '%s' "$REQUEST" | grpcurl -plaintext -max-msg-sz 268435456 \
+        -import-path "$ARGOCD_PROTO_DIR" -proto reposerver/repository/repository.proto -d @ "$REPO_SERVER" repository.RepoServerService/GenerateManifest 2>&1); then
         echo "$RESPONSE" >&2
         repo_server_log
         fail "rendering source $((i + 1)) of $APP_NAME failed"

@@ -83,6 +83,28 @@ runs:
         chmod +x "$BIN_DIR"/*
         # The argocd binary runs as the repo-server when called by this name, as in Argo CD's image.
         ln -sf argocd "$BIN_DIR/argocd-repo-server"
+
+        # grpcurl talks to the repo-server with its protos, which its gRPC reflection doesn't serve:
+        # Argo CD's at ARGOCD_VERSION, and the Kubernetes ones they import, at the versions Argo CD's go.mod pins.
+        PROTO_DIR="$RUNNER_TEMP/argocd-app-diff/proto"
+        ARGOCD_RAW="https://raw.githubusercontent.com/argoproj/argo-cd/${ARGOCD_VERSION}"
+        GO_MOD=$(curl -fsSL --retry 3 "$ARGOCD_RAW/go.mod")
+        function fetch_proto() {
+          mkdir -p "$PROTO_DIR/$(dirname "$2")"
+          curl -fsSL --retry 3 -o "$PROTO_DIR/$2" "$1"
+        }
+        function k8s_url() {
+          local VERSION
+          VERSION=$(awk -v module="k8s.io/$1" '$1 == module && $2 ~ /^v/ { print $2; exit }' <<< "$GO_MOD")
+          echo "https://raw.githubusercontent.com/kubernetes/$1/${VERSION}"
+        }
+        fetch_proto "$ARGOCD_RAW/reposerver/repository/repository.proto" reposerver/repository/repository.proto
+        fetch_proto "$ARGOCD_RAW/pkg/apis/application/v1alpha1/generated.proto" github.com/argoproj/argo-cd/v3/pkg/apis/application/v1alpha1/generated.proto
+        fetch_proto "$(k8s_url api)/core/v1/generated.proto" k8s.io/api/core/v1/generated.proto
+        fetch_proto "$(k8s_url apiextensions-apiserver)/pkg/apis/apiextensions/v1/generated.proto" k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1/generated.proto
+        for PKG in pkg/api/resource pkg/apis/meta/v1 pkg/runtime pkg/runtime/schema pkg/util/intstr; do
+          fetch_proto "$(k8s_url apimachinery)/$PKG/generated.proto" "k8s.io/apimachinery/$PKG/generated.proto"
+        done
         echo "$BIN_DIR" >> "$GITHUB_PATH"
 
     - name: Login to Argo CD
@@ -125,6 +147,7 @@ runs:
         PR_NUMBER: ${{ inputs.pr_number }}
         ARGOCD_APP_DIFF_CLUSTERS: ${{ steps.login.outputs.clusters }}
         ARGOCD_APP_DIFF_URLS: ${{ runner.temp }}/argocd-app-diff/urls
+        ARGOCD_PROTO_DIR: ${{ runner.temp }}/argocd-app-diff/proto
         DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
       run: |
         set -eo pipefail
