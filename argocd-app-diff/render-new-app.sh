@@ -138,7 +138,7 @@ for ((i = 0; i < SOURCE_COUNT; i++)); do
             "namespace": (.spec.destination.namespace // ""),
             "applicationSource": ('"$SOURCES"' | .[env(I)] | with(select(.helm.valuesObject != null); .helm.valuesObject |= {"raw": (to_json(0) | @base64)})),
             "repos": load(strenv(WORK) + "/helm-repos.json"),
-            "kustomizeOptions": ($settings.kustomizeOptions // {}),
+            "kustomizeOptions": ($settings.kustomizeOptions // {} | with_entries(.key |= ((.[0:1] | downcase) + .[1:]))),
             "kubeVersion": $cluster.info.serverVersion,
             "apiVersions": ($cluster.info.apiVersions // []),
             "trackingMethod": ($settings.trackingMethod // ""),
