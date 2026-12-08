@@ -79,7 +79,6 @@ for APP_FILE in $APP_FILES; do
     mkdir -p $DIFF_DIR
     CLUSTER_NAME="$(echo $APP_FILE | cut -d '/' -f 3)"
     export ARGOCD_EXTRA_OPTS="--argocd-context $CLUSTER_NAME"
-    export ARGOCD_URL="$(awk -v name="$CLUSTER_NAME" '$1 == name { print $2 }' "${ARGOCD_APP_DIFF_URLS:-/dev/null}")"
     APP_NAME="$(yq '.metadata.name' $APP_FILE)"
     #
     # Get Argo CD app diff output, or for an app Argo CD doesn't have yet, the manifests it would create.
@@ -96,7 +95,7 @@ for APP_FILE in $APP_FILES; do
     else
         ${DIR}/render-new-app.sh $APP_FILE > $DIFF_DIR/argo-app.diff 2>&1 && RC=0 || RC=$?
         if [[ $RC -eq 10 ]]; then
-            NOTE=":new: \`${APP_NAME}\` is new on \`${CLUSTER_NAME}\`: Argo CD's repo-server rendered these manifests from this pull request, and Argo CD would create them all."
+            NOTE=":new: \`${APP_NAME}\` is new on \`${CLUSTER_NAME}\`: helm template rendered these manifests from this pull request, and Argo CD would create them all."
         fi
     fi
     if [[ $RC -eq 0 ]]; then

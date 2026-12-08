@@ -8,9 +8,8 @@ description: >-
   charts/<chart>. A source of the repo under review renders at the pull
   request's branch when it aims at the branch the pull request merges into,
   and at its own revision otherwise. An app Argo CD doesn't have yet is
-  rendered by Argo CD's own repo-server, run in the job from the argocd
-  binary with the live Argo CD's settings, and shown as the manifests Argo CD
-  would create, with a Secret's values masked.
+  rendered with helm template and shown as the manifests Argo CD would
+  create, with a Secret's values masked.
 
 inputs:
   clusters:
@@ -43,11 +42,8 @@ runs:
         GH_VERSION: v2.106.1
         # renovate: datasource=github-releases depName=yq packageName=mikefarah/yq
         YQ_VERSION: v4.54.3
-        # renovate: datasource=github-releases depName=grpcurl packageName=fullstorydev/grpcurl
-        GRPCURL_VERSION: v1.9.4
-        # The repo-server runs the helm and kustomize that Argo CD bundles: hack/tool-versions.sh at ARGOCD_VERSION.
+        # renovate: datasource=github-releases depName=helm packageName=helm/helm
         HELM_VERSION: v4.3.2
-        KUSTOMIZE_VERSION: v5.8.3
       run: |
         set -eo pipefail
 
@@ -67,47 +63,10 @@ runs:
 
         curl -fsSL --retry 3 -o "$BIN_DIR/yq" "https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_linux_${ARCH}"
 
-        case "$ARCH" in
-          amd64) GRPCURL_ARCH=x86_64 ;;
-          *) GRPCURL_ARCH=$ARCH ;;
-        esac
-        curl -fsSL --retry 3 "https://github.com/fullstorydev/grpcurl/releases/download/${GRPCURL_VERSION}/grpcurl_${GRPCURL_VERSION#v}_linux_${GRPCURL_ARCH}.tar.gz" \
-          | tar -xzf - -C "$BIN_DIR" grpcurl
-
         curl -fsSL --retry 3 "https://get.helm.sh/helm-${HELM_VERSION}-linux-${ARCH}.tar.gz" \
           | tar -xzf - -C "$BIN_DIR" --strip-components 1 "linux-${ARCH}/helm"
 
-        curl -fsSL --retry 3 "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2F${KUSTOMIZE_VERSION}/kustomize_${KUSTOMIZE_VERSION}_linux_${ARCH}.tar.gz" \
-          | tar -xzf - -C "$BIN_DIR" kustomize
-
         chmod +x "$BIN_DIR"/*
-        # The argocd binary runs as the repo-server when called by this name, as in Argo CD's image, which also
-        # has the script the repo-server runs on every git revision it renders.
-        ln -sf argocd "$BIN_DIR/argocd-repo-server"
-        curl -fsSL --retry 3 -o "$BIN_DIR/git-verify-wrapper.sh" "https://raw.githubusercontent.com/argoproj/argo-cd/${ARGOCD_VERSION}/hack/git-verify-wrapper.sh"
-        chmod +x "$BIN_DIR/git-verify-wrapper.sh"
-
-        # grpcurl talks to the repo-server with its protos, which its gRPC reflection doesn't serve:
-        # Argo CD's at ARGOCD_VERSION, and the Kubernetes ones they import, at the versions Argo CD's go.mod pins.
-        PROTO_DIR="$RUNNER_TEMP/argocd-app-diff/proto"
-        ARGOCD_RAW="https://raw.githubusercontent.com/argoproj/argo-cd/${ARGOCD_VERSION}"
-        GO_MOD=$(curl -fsSL --retry 3 "$ARGOCD_RAW/go.mod")
-        function fetch_proto() {
-          mkdir -p "$PROTO_DIR/$(dirname "$2")"
-          curl -fsSL --retry 3 -o "$PROTO_DIR/$2" "$1"
-        }
-        function k8s_url() {
-          local VERSION
-          VERSION=$(awk -v module="k8s.io/$1" '$1 == module && $2 ~ /^v/ { print $2; exit }' <<< "$GO_MOD")
-          echo "https://raw.githubusercontent.com/kubernetes/$1/${VERSION}"
-        }
-        fetch_proto "$ARGOCD_RAW/reposerver/repository/repository.proto" reposerver/repository/repository.proto
-        fetch_proto "$ARGOCD_RAW/pkg/apis/application/v1alpha1/generated.proto" github.com/argoproj/argo-cd/v3/pkg/apis/application/v1alpha1/generated.proto
-        fetch_proto "$(k8s_url api)/core/v1/generated.proto" k8s.io/api/core/v1/generated.proto
-        fetch_proto "$(k8s_url apiextensions-apiserver)/pkg/apis/apiextensions/v1/generated.proto" k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1/generated.proto
-        for PKG in pkg/api/resource pkg/apis/meta/v1 pkg/runtime pkg/runtime/schema pkg/util/intstr; do
-          fetch_proto "$(k8s_url apimachinery)/$PKG/generated.proto" "k8s.io/apimachinery/$PKG/generated.proto"
-        done
         echo "$BIN_DIR" >> "$GITHUB_PATH"
 
     - name: Login to Argo CD
@@ -134,10 +93,6 @@ runs:
 
           argocd login "${FLAGS[@]}" --name "$NAME" "$SERVER" --username "$USERNAME" --password "$PASSWORD"
           NAMES+=("$NAME")
-
-          SCHEME=https
-          [[ " ${FLAGS[*]} " != *" --plaintext "* ]] || SCHEME=http
-          echo "$NAME $SCHEME://$SERVER" >> "$RUNNER_TEMP/argocd-app-diff/urls"
         done
 
         echo "clusters=${NAMES[*]}" >> "$GITHUB_OUTPUT"
@@ -149,8 +104,6 @@ runs:
         GH_REPO: ${{ github.repository }}
         PR_NUMBER: ${{ inputs.pr_number }}
         ARGOCD_APP_DIFF_CLUSTERS: ${{ steps.login.outputs.clusters }}
-        ARGOCD_APP_DIFF_URLS: ${{ runner.temp }}/argocd-app-diff/urls
-        ARGOCD_PROTO_DIR: ${{ runner.temp }}/argocd-app-diff/proto
         DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
       run: |
         set -eo pipefail
