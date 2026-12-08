@@ -9,7 +9,8 @@
 #        ARGOCD_URL         that Argo CD's http(s)://<host>[:<port>], for its settings
 #        GH_TOKEN           reads the repo under review
 #        ARGOCD_PROTO_DIR   the repo-server's protos and those they import, as action.yml fetches them
-# Needs on PATH: argocd, argocd-repo-server (a link to argocd), grpcurl, helm, kustomize, git, yq, curl.
+# Needs on PATH: argocd, argocd-repo-server (a link to argocd), Argo CD's git-verify-wrapper.sh, grpcurl, helm,
+# kustomize, git, yq, curl.
 # Exit: 10 rendered, anything else an error.
 set -eo pipefail
 
@@ -33,6 +34,8 @@ function cleanup() {
         kill $REPO_SERVER_PID 2>/dev/null || true
         wait $REPO_SERVER_PID 2>/dev/null || true
     fi
+    # The repo-server takes the read bit off its clones.
+    chmod -R u+rwX "$WORK" 2>/dev/null || true
     rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -43,9 +46,12 @@ function fail() {
 }
 
 function start_repo_server() {
-    mkdir -p "$WORK/tmp" "$WORK/tls" "$WORK/ssh"
+    mkdir -p "$WORK/tmp" "$WORK/tls" "$WORK/ssh" "$WORK/gnupg"
+    # Without Redis, a failed render would cache its failure and answer with Redis's error instead of its own.
     TMPDIR="$WORK/tmp" \
         ARGOCD_GPG_ENABLED=false \
+        ARGOCD_GNUPGHOME="$WORK/gnupg" \
+        ARGOCD_PAUSE_GEN_AFTER_FAILED_ATTEMPTS=0 \
         ARGOCD_TLS_DATA_PATH="$WORK/tls" \
         ARGOCD_SSH_DATA_PATH="$WORK/ssh" \
         ARGOCD_ASK_PASS_SOCK="$WORK/ask-pass.sock" \
