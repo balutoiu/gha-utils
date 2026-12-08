@@ -164,9 +164,11 @@ for ((i = 0; i < SOURCE_COUNT; i++)); do
         fail "rendering source $((i + 1)) of $APP_NAME failed"
     fi
     SOURCE_LINES+=("$(printf '%s' "$RESPONSE" | yq -p json "\"# source $((i + 1)): \" + (.sourceType // \"?\") + \" $REPO_URL at $REVISION (\" + (.revision // \"\") + \")\"")")
+    # Like Argo CD's own messages, leave out the cluster's API versions, a few hundred flags.
     while IFS= read -r COMMAND; do
         [[ -n $COMMAND ]] && SOURCE_LINES+=("#   $COMMAND")
-    done < <(printf '%s' "$RESPONSE" | yq -p json '.commands // [] | .[]')
+    done < <(printf '%s' "$RESPONSE" | yq -p json '.commands // [] | .[]' |
+        sed -E 's/( --api-versions [^ ]+)+/ <api versions removed>/')
     printf '%s' "$RESPONSE" | yq -p json -o yaml -P '.manifests // [] | .[] | from_json | split_doc' |
         MASK="$MASK" yq '
             (select(.kind == "Secret" and .apiVersion == "v1" and has("data")) | .data[]) = strenv(MASK) |
