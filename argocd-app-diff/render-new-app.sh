@@ -103,12 +103,43 @@ argocd proj get $ARGOCD_EXTRA_OPTS "$PROJECT" -o json >"$WORK/project.json"
 argocd repo list $ARGOCD_EXTRA_OPTS -o json >"$WORK/repos.json"
 [[ -n $(yq '.info.serverVersion // ""' "$WORK/cluster.json") ]] || fail "Argo CD reports no Kubernetes version for $DESTINATION"
 yq -o json -I 0 '[.[] | select(.type == "helm") | del(.connectionState)]' "$WORK/repos.json" >"$WORK/helm-repos.json"
-# The controller asks the cluster which kinds are namespaced. Argo CD's API doesn't say, so take the kinds its apps
-# already hold with no namespace as cluster-scoped, and any other kind as namespaced, as the controller does a kind it
-# doesn't know.
+# The controller asks the cluster which kinds are namespaced, and Argo CD's API doesn't say. So the cluster-scoped
+# kinds are Kubernetes' own, those Argo CD's apps already hold with no namespace, and those of a cluster-scoped CRD
+# the app renders. Any other kind is namespaced, as for the controller a kind it doesn't know is.
+cat >"$WORK/cluster-kinds" <<'KINDS'
+/Namespace
+/Node
+/PersistentVolume
+/ComponentStatus
+admissionregistration.k8s.io/MutatingAdmissionPolicy
+admissionregistration.k8s.io/MutatingAdmissionPolicyBinding
+admissionregistration.k8s.io/MutatingWebhookConfiguration
+admissionregistration.k8s.io/ValidatingAdmissionPolicy
+admissionregistration.k8s.io/ValidatingAdmissionPolicyBinding
+admissionregistration.k8s.io/ValidatingWebhookConfiguration
+apiextensions.k8s.io/CustomResourceDefinition
+apiregistration.k8s.io/APIService
+certificates.k8s.io/CertificateSigningRequest
+certificates.k8s.io/ClusterTrustBundle
+flowcontrol.apiserver.k8s.io/FlowSchema
+flowcontrol.apiserver.k8s.io/PriorityLevelConfiguration
+networking.k8s.io/IngressClass
+networking.k8s.io/IPAddress
+networking.k8s.io/ServiceCIDR
+node.k8s.io/RuntimeClass
+rbac.authorization.k8s.io/ClusterRole
+rbac.authorization.k8s.io/ClusterRoleBinding
+resource.k8s.io/DeviceClass
+scheduling.k8s.io/PriorityClass
+storage.k8s.io/CSIDriver
+storage.k8s.io/CSINode
+storage.k8s.io/StorageClass
+storage.k8s.io/VolumeAttachment
+storage.k8s.io/VolumeAttributesClass
+KINDS
 argocd app list $ARGOCD_EXTRA_OPTS -o json | yq -p json '
     [.[].status.resources // [] | .[] | {"kind": ((.group // "") + "/" + .kind), "namespaced": ((.namespace // "") != "")}] |
-    group_by(.kind) | map(select(all_c(.namespaced == false)) | .[0].kind) | .[]' >"$WORK/cluster-kinds"
+    group_by(.kind) | map(select(all_c(.namespaced == false)) | .[0].kind) | .[]' >>"$WORK/cluster-kinds"
 
 # The sources other sources' value files name as $<ref>.
 echo '{}' >"$WORK/refs.json"
@@ -188,6 +219,8 @@ done
 # A namespaced manifest with no namespace gets the app's, a cluster-scoped one loses its own, and either gets its
 # tracking id again. Of manifests with one identity, the last source's is the one Argo CD keeps.
 DEST_NS=$(yq '.spec.destination.namespace // ""' "$APP_FILE")
+yq ea 'select(.kind == "CustomResourceDefinition" and .spec.scope == "Cluster") | .spec.group + "/" + .spec.names.kind' \
+    "$WORK/manifests.yaml" >>"$WORK/cluster-kinds"
 TRACKING_ID='.metadata.annotations["argocd.argoproj.io/tracking-id"]'
 mkdir -p "$WORK/manifests"
 declare -A FILE_OF
@@ -217,7 +250,13 @@ for ((i = 0; i < RENDERED; i++)); do
             ID="$APP_NAME:$GROUP/$KIND:$TARGET_NAMESPACE/$NAME" yq -i "$TRACKING_ID = strenv(ID)" "$FILE"
         fi
     fi
-    FILE_OF["$API_VERSION|$KIND|$TARGET_NAMESPACE|$NAME"]=$FILE
+    # The controller's resource key: no API version, and an index after a generateName that stands for no name.
+    KEY_NAME=$NAME
+    if [[ -z $KEY_NAME ]]; then
+        GENERATE_NAME=$(yq '.metadata.generateName // ""' "$FILE")
+        [[ -z $GENERATE_NAME ]] || KEY_NAME="$GENERATE_NAME$i"
+    fi
+    FILE_OF["$GROUP|$KIND|$TARGET_NAMESPACE|$KEY_NAME"]=$FILE
 done
 COUNT=${#FILE_OF[@]}
 
@@ -226,16 +265,14 @@ COUNT=${#FILE_OF[@]}
 #
 echo "# $APP_NAME is new: Argo CD's repo-server rendered $COUNT manifests from the pull request."
 if ((RENDERED > COUNT)); then
-    echo "# $((RENDERED - COUNT)) more repeat a resource of a later source, whose copy is the one Argo CD keeps."
+    echo "# $((RENDERED - COUNT)) more repeat a resource rendered after them, whose copy is the one Argo CD keeps."
 fi
 printf '%s\n' "${SOURCE_LINES[@]}"
-while IFS='|' read -r API_VERSION KIND NAMESPACE NAME; do
-    GROUP=""
-    [[ $API_VERSION != */* ]] || GROUP="${API_VERSION%%/*}"
+while IFS='|' read -r GROUP KIND NAMESPACE NAME; do
     ID="$GROUP/$KIND $NAMESPACE/$NAME"
     echo ""
     echo "===== $ID ======"
-    diff -u --label /dev/null --label "$ID" /dev/null "${FILE_OF["$API_VERSION|$KIND|$NAMESPACE|$NAME"]}" || true
+    diff -u --label /dev/null --label "$ID" /dev/null "${FILE_OF["$GROUP|$KIND|$NAMESPACE|$NAME"]}" || true
 done < <(printf '%s\n' "${!FILE_OF[@]}" | LC_ALL=C sort -t '|' -k1,1 -k2,2 -k3,3 -k4,4)
 
 exit 10
