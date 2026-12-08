@@ -49,7 +49,7 @@ function start_repo_server() {
         ARGOCD_SSH_DATA_PATH="$WORK/ssh" \
         ARGOCD_ASK_PASS_SOCK="$WORK/ask-pass.sock" \
         argocd-repo-server --address 127.0.0.1 --port "${REPO_SERVER##*:}" \
-        --metrics-address 127.0.0.1 --metrics-port "$((${REPO_SERVER##*:} + 3))" --disable-tls \
+        --metrics-address 127.0.0.1 --metrics-port "$((${REPO_SERVER##*:} + 3))" --disable-tls --client-ca-path "" \
         --redis 127.0.0.1:1 --revision-cache-lock-timeout 0 --loglevel warn >"$WORK/repo-server.log" 2>&1 &
     REPO_SERVER_PID=$!
     # The repo-server runs without the Redis it caches in, which only makes each cache call a logged miss.
@@ -58,7 +58,7 @@ function start_repo_server() {
         kill -0 $REPO_SERVER_PID 2>/dev/null || break
         sleep 0.5
     done
-    tail -n 50 "$WORK/repo-server.log" >&2
+    tail -n 20 "$WORK/repo-server.log" >&2
     fail "argocd-repo-server didn't start"
 }
 
