@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Renders an app Argo CD doesn't have yet with helm template, as added files with Secrets masked.
+# It renders only the source fields the gitops repos use, and fails on any other.
 # The cluster's API versions from Argo CD keep a chart's .Capabilities checks true to the cluster.
 # Usage: render-new-app.sh <path-to-argo-app-file>
 # Env:   ARGOCD_EXTRA_OPTS  argocd flags that pick the Argo CD, such as --argocd-context horizon
@@ -15,6 +16,17 @@ fi
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 APP_FILE="$1"
+UNSUPPORTED=$(yq '[(.spec.sources // [.spec.source])[] | (
+    (keys - ["repoURL", "targetRevision", "chart", "path", "ref", "helm", "directory"]),
+    ((.helm // {}) | keys - ["valueFiles", "releaseName", "skipCrds"] | map("helm." + .)),
+    ((.directory // {}) | keys - ["recurse"] | map("directory." + .)),
+    ((.helm.valueFiles // []) | map(select(test("^\\$") | not) | "value file " + .)))
+] | flatten | unique | join(", ")' "$APP_FILE")
+if [[ -n $UNSUPPORTED ]]; then
+    echo "render-new-app: this doesn't render $UNSUPPORTED" >&2
+    exit 1
+fi
+
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
@@ -31,7 +43,7 @@ function git_tree() {
 }
 
 APP_NAME=$(yq '.metadata.name' "$APP_FILE")
-CLUSTER=$(argocd cluster get $ARGOCD_EXTRA_OPTS "$(yq '.spec.destination.server // .spec.destination.name' "$APP_FILE")" -o json)
+CLUSTER=$(argocd cluster get $ARGOCD_EXTRA_OPTS "$(yq '.spec.destination.server' "$APP_FILE")" -o json)
 HELM_ARGS=(
     --namespace "$(yq '.spec.destination.namespace // ""' "$APP_FILE")"
     --kube-version "$(yq -p json '.info.serverVersion' <<< "$CLUSTER")"
@@ -63,17 +75,16 @@ for ((i = 0; i < COUNT; i++)); do
     RELEASE=$(source_field $i helm.releaseName)
     RELEASE=${RELEASE:-$APP_NAME}
 
-    if [[ -n $CHART ]]; then
+    if [[ -n $CHART && $REPO_URL == https://* ]]; then
         helm template "$RELEASE" "$CHART" --repo "$REPO_URL" --version "$REVISION" "${ARGS[@]}"
+    elif [[ -n $CHART ]]; then
+        # Argo CD names an OCI chart's registry with no scheme.
+        helm template "$RELEASE" "oci://$REPO_URL/$CHART" --version "$REVISION" "${ARGS[@]}"
     else
         git_tree "$REPO_URL" "$REVISION" "$WORK/src/$i"
         DIR="$WORK/src/$i/$SOURCE_PATH"
         if [[ -f $DIR/Chart.yaml ]]; then
-            # A relative value file is relative to the chart, as in Argo CD.
-            (cd "$DIR" && helm template "$RELEASE" . --dependency-update "${ARGS[@]}")
-        elif [[ -f $DIR/kustomization.yaml ]]; then
-            echo "render-new-app: $SOURCE_PATH is a Kustomize source, which this doesn't render" >&2
-            exit 1
+            helm template "$RELEASE" "$DIR" --dependency-update "${ARGS[@]}"
         else
             DEPTH=(-maxdepth 1)
             [[ $(source_field $i directory.recurse) != true ]] || DEPTH=()
