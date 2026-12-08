@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Renders an app that Argo CD doesn't have yet, from its app file in the pull request, with plain helm template,
-# and prints each manifest as an added file, with a Secret's values masked. Helm gets the destination cluster's
-# Kubernetes and API versions from Argo CD, so a chart renders a resource only where its API exists.
+# Renders an app Argo CD doesn't have yet with helm template, as added files with Secrets masked.
+# The cluster's API versions from Argo CD keep a chart's .Capabilities checks true to the cluster.
 # Usage: render-new-app.sh <path-to-argo-app-file>
 # Env:   ARGOCD_EXTRA_OPTS  argocd flags that pick the Argo CD, such as --argocd-context horizon
 #        GH_TOKEN           reads the repo under review
@@ -23,7 +22,7 @@ function source_field() {
     yq "(.spec.sources // [.spec.source]) | .[$1].$2 // \"\"" "$APP_FILE"
 }
 
-# Check out a git repo at a revision into a dir.
+# git_tree <url> <revision> <dir>
 function git_tree() {
     mkdir -p "$3"
     git -C "$3" init -q

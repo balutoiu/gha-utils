@@ -16,10 +16,7 @@ function is_self_repo() {
     [[ "$(github_repo_name $1)" = "$SELF_REPO" ]]
 }
 
-# The revision Argo CD renders a source at once the pull request merges. A source of the repo under review that
-# aims at the branch the pull request merges into (HEAD, or no revision, being the default branch) renders at the
-# pull request's branch. Any other source, including one of this repo aimed at another branch, keeps its own
-# revision, which for a git source with none is HEAD. A chart source, named by a third argument, keeps its own.
+# A source of this repo aimed at the PR's base renders at the PR branch; any other keeps its revision, or HEAD.
 function git_repo_revision() {
     local repo_url=$1
     local revision=$2
