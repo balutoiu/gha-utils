@@ -4,6 +4,8 @@ description: >-
   post the output as PR comments. It expects a checkout of the repo under
   review, with apps in argo-cd/apps/<cluster>/<app>.yaml, values in
   argo-cd/helm_values/<cluster>/<app>/ and extras in argo-cd/extras/<cluster>/<app>/.
+  A change under charts/<chart>/ diffs every app with a source path of
+  charts/<chart>.
 
 inputs:
   clusters:

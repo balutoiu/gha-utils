@@ -23,10 +23,28 @@ function argocd_app_diff_markdown() {
     echo "</details>"
 }
 
+# Print "<CLUSTER_NAME>/<APP_NAME>" for each app with a source path in one of the given chart dirs.
+function get_apps_of_charts() {
+    local CHART_DIRS="$1"
+    local APP_FILE
+    for APP_FILE in argo-cd/apps/*/*.yaml; do
+        yq '(.spec.source.path, .spec.sources[].path) | select(. != null)' $APP_FILE | sed 's#/*$##' | grep -qxF "$CHART_DIRS" || continue
+        APP_FILE="${APP_FILE#argo-cd/apps/}"
+        echo "${APP_FILE%.yaml}"
+    done
+}
+
 function get_modified_argo_app_files() {
     local PR_NUMBER="$1"
-    # This extracts lines in the format "<CLUSTER_NAME>/<APP_NAME>" from the files modified in the pull request.
-    gh pr diff --name-only $PR_NUMBER | grep -E "^argo-cd/apps/|^argo-cd/helm_values/|^argo-cd/extras/" | cut -d '/' -f3- | cut -d '/' -f1,2 | cut -d '.' -f1 | sort | uniq | while read line; do
+    local CHANGED_FILES CHART_DIRS
+    CHANGED_FILES=$(gh pr diff --name-only $PR_NUMBER)
+    CHART_DIRS=$(grep -E "^charts/[^/]+/" <<< "$CHANGED_FILES" | cut -d '/' -f1,2 | sort -u)
+    {
+        # This extracts lines in the format "<CLUSTER_NAME>/<APP_NAME>" from the files modified in the pull request.
+        grep -E "^argo-cd/apps/|^argo-cd/helm_values/|^argo-cd/extras/" <<< "$CHANGED_FILES" | cut -d '/' -f3- | cut -d '/' -f1,2 | cut -d '.' -f1
+        # A changed chart under charts/ changes every app that renders it.
+        [[ -n "$CHART_DIRS" ]] && get_apps_of_charts "$CHART_DIRS"
+    } | sort | uniq | while read line; do
         CLUSTER_NAME="${line%%/*}"
         if [[ -n "$ARGOCD_APP_DIFF_CLUSTERS" && " $ARGOCD_APP_DIFF_CLUSTERS " != *" $CLUSTER_NAME "* ]]; then
             continue
