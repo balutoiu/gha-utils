@@ -103,6 +103,12 @@ argocd proj get $ARGOCD_EXTRA_OPTS "$PROJECT" -o json >"$WORK/project.json"
 argocd repo list $ARGOCD_EXTRA_OPTS -o json >"$WORK/repos.json"
 [[ -n $(yq '.info.serverVersion // ""' "$WORK/cluster.json") ]] || fail "Argo CD reports no Kubernetes version for $DESTINATION"
 yq -o json -I 0 '[.[] | select(.type == "helm") | del(.connectionState)]' "$WORK/repos.json" >"$WORK/helm-repos.json"
+# The controller asks the cluster which kinds are namespaced. Argo CD's API doesn't say, so take the kinds its apps
+# already hold with no namespace as cluster-scoped, and any other kind as namespaced, as the controller does a kind it
+# doesn't know.
+argocd app list $ARGOCD_EXTRA_OPTS -o json | yq -p json '
+    [.[].status.resources // [] | .[] | {"kind": ((.group // "") + "/" + .kind), "namespaced": ((.namespace // "") != "")}] |
+    group_by(.kind) | map(select(all_c(.namespaced == false)) | .[0].kind) | .[]' >"$WORK/cluster-kinds"
 
 # The sources other sources' value files name as $<ref>.
 echo '{}' >"$WORK/refs.json"
@@ -111,7 +117,7 @@ for ((i = 0; i < SOURCE_COUNT; i++)); do
     REF=$(yq "$SOURCES | .[$i].ref // \"\"" "$APP_FILE")
     [[ -n $REF ]] || continue
     REPO_URL=$(yq "$SOURCES | .[$i].repoURL" "$APP_FILE")
-    REVISION=$(git_repo_revision "$REPO_URL" "$(yq "$SOURCES | .[$i].targetRevision // \"\"" "$APP_FILE")")
+    REVISION=$(git_repo_revision "$REPO_URL" "$(yq "$SOURCES | .[$i].targetRevision // \"\"" "$APP_FILE")" "$(yq "$SOURCES | .[$i].chart // \"\"" "$APP_FILE")")
     REF_JSON=$(REVISION="$REVISION" REPO="$(repo_json "$REPO_URL")" yq -o json -I 0 \
         "$SOURCES | .[$i] | {\"repo\": (strenv(REPO) | from_json), \"targetRevision\": strenv(REVISION), \"chart\": (.chart // \"\")}" "$APP_FILE")
     REF_KEY="\$$REF" REF_JSON="$REF_JSON" yq -i -o json -I 0 '.[strenv(REF_KEY)] = (strenv(REF_JSON) | from_json)' "$WORK/refs.json"
@@ -129,7 +135,7 @@ for ((i = 0; i < SOURCE_COUNT; i++)); do
         continue
     fi
     REPO_URL=$(yq "$SOURCES | .[$i].repoURL" "$APP_FILE")
-    REVISION=$(git_repo_revision "$REPO_URL" "$(yq "$SOURCES | .[$i].targetRevision // \"\"" "$APP_FILE")")
+    REVISION=$(git_repo_revision "$REPO_URL" "$(yq "$SOURCES | .[$i].targetRevision // \"\"" "$APP_FILE")" "$(yq "$SOURCES | .[$i].chart // \"\"" "$APP_FILE")")
     REQUEST=$(I=$i REVISION="$REVISION" REPO="$(repo_json "$REPO_URL")" yq -o json -I 0 '
         load(strenv(WORK) + "/settings.json") as $settings |
         load(strenv(WORK) + "/cluster.json") as $cluster |
@@ -177,22 +183,59 @@ for ((i = 0; i < SOURCE_COUNT; i++)); do
 done
 
 #
+# Normalize the manifests, as NormalizeTargetObjects in the controller does.
+#
+# A namespaced manifest with no namespace gets the app's, a cluster-scoped one loses its own, and either gets its
+# tracking id again. Of manifests with one identity, the last source's is the one Argo CD keeps.
+DEST_NS=$(yq '.spec.destination.namespace // ""' "$APP_FILE")
+TRACKING_ID='.metadata.annotations["argocd.argoproj.io/tracking-id"]'
+mkdir -p "$WORK/manifests"
+declare -A FILE_OF
+RENDERED=$(yq ea '[select(. != null)] | length' "$WORK/manifests.yaml")
+for ((i = 0; i < RENDERED; i++)); do
+    FILE="$WORK/manifests/$i.yaml"
+    yq ea "[select(. != null)] | .[$i]" "$WORK/manifests.yaml" >"$FILE"
+    API_VERSION=$(yq '.apiVersion // ""' "$FILE")
+    GROUP=""
+    [[ $API_VERSION != */* ]] || GROUP="${API_VERSION%%/*}"
+    KIND=$(yq '.kind // ""' "$FILE")
+    NAME=$(yq '.metadata.name // ""' "$FILE")
+    NAMESPACE=$(yq '.metadata.namespace // ""' "$FILE")
+    TARGET_NAMESPACE=$NAMESPACE
+    if grep -qxF "$GROUP/$KIND" "$WORK/cluster-kinds"; then
+        TARGET_NAMESPACE=""
+    elif [[ -z $NAMESPACE ]]; then
+        TARGET_NAMESPACE=$DEST_NS
+    fi
+    if [[ $TARGET_NAMESPACE != "$NAMESPACE" ]]; then
+        if [[ -z $TARGET_NAMESPACE ]]; then
+            yq -i 'del(.metadata.namespace)' "$FILE"
+        else
+            NS="$TARGET_NAMESPACE" yq -i '.metadata.namespace = strenv(NS)' "$FILE"
+        fi
+        if [[ $(yq "$TRACKING_ID // \"\"" "$FILE") != "" ]]; then
+            ID="$APP_NAME:$GROUP/$KIND:$TARGET_NAMESPACE/$NAME" yq -i "$TRACKING_ID = strenv(ID)" "$FILE"
+        fi
+    fi
+    FILE_OF["$API_VERSION|$KIND|$TARGET_NAMESPACE|$NAME"]=$FILE
+done
+COUNT=${#FILE_OF[@]}
+
+#
 # Print every manifest as a file Argo CD would add, ordered like the diff of an existing app.
 #
-yq ea '[select(. != null)] | sort_by(.apiVersion, .kind, .metadata.namespace // "", .metadata.name) | .[] | split_doc' \
-    "$WORK/manifests.yaml" >"$WORK/sorted.yaml"
-COUNT=$(yq ea '[select(. != null)] | length' "$WORK/sorted.yaml")
 echo "# $APP_NAME is new: Argo CD's repo-server rendered $COUNT manifests from the pull request."
+if ((RENDERED > COUNT)); then
+    echo "# $((RENDERED - COUNT)) more repeat a resource of a later source, whose copy is the one Argo CD keeps."
+fi
 printf '%s\n' "${SOURCE_LINES[@]}"
-for ((i = 0; i < COUNT; i++)); do
-    yq ea "[select(. != null)] | .[$i]" "$WORK/sorted.yaml" >"$WORK/manifest.yaml"
-    API_VERSION=$(yq '.apiVersion' "$WORK/manifest.yaml")
+while IFS='|' read -r API_VERSION KIND NAMESPACE NAME; do
     GROUP=""
-    [[ $API_VERSION == */* ]] && GROUP="${API_VERSION%%/*}"
-    ID="${GROUP}/$(yq '.kind' "$WORK/manifest.yaml") $(yq '.metadata.namespace // ""' "$WORK/manifest.yaml")/$(yq '.metadata.name' "$WORK/manifest.yaml")"
+    [[ $API_VERSION != */* ]] || GROUP="${API_VERSION%%/*}"
+    ID="$GROUP/$KIND $NAMESPACE/$NAME"
     echo ""
     echo "===== $ID ======"
-    diff -u --label /dev/null --label "$ID" /dev/null "$WORK/manifest.yaml" || true
-done
+    diff -u --label /dev/null --label "$ID" /dev/null "${FILE_OF["$API_VERSION|$KIND|$NAMESPACE|$NAME"]}" || true
+done < <(printf '%s\n' "${!FILE_OF[@]}" | LC_ALL=C sort -t '|' -k1,1 -k2,2 -k3,3 -k4,4)
 
 exit 10
