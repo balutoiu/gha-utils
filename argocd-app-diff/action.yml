@@ -5,7 +5,11 @@ description: >-
   review, with apps in argo-cd/apps/<cluster>/<app>.yaml, values in
   argo-cd/helm_values/<cluster>/<app>/ and extras in argo-cd/extras/<cluster>/<app>/.
   A change under charts/<chart>/ diffs every app with a source path of
-  charts/<chart>.
+  charts/<chart>. A source of the repo under review renders at the pull
+  request's branch when it aims at the branch the pull request merges into,
+  and at its own revision otherwise. An app Argo CD doesn't have yet is
+  rendered with helm template and shown as the manifests Argo CD would
+  create, with a Secret's values masked.
 
 inputs:
   clusters:
@@ -38,6 +42,8 @@ runs:
         GH_VERSION: v2.106.1
         # renovate: datasource=github-releases depName=yq packageName=mikefarah/yq
         YQ_VERSION: v4.54.3
+        # Argo CD's own helm, from hack/tool-versions.sh at ARGOCD_VERSION; helm 4.3.3 fails on charts we render.
+        HELM_VERSION: v4.3.2
       run: |
         set -eo pipefail
 
@@ -56,6 +62,9 @@ runs:
           | tar -xzf - -C "$BIN_DIR" --strip-components 2 "gh_${GH_VERSION#v}_linux_${ARCH}/bin/gh"
 
         curl -fsSL --retry 3 -o "$BIN_DIR/yq" "https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_linux_${ARCH}"
+
+        curl -fsSL --retry 3 "https://get.helm.sh/helm-${HELM_VERSION}-linux-${ARCH}.tar.gz" \
+          | tar -xzf - -C "$BIN_DIR" --strip-components 1 "linux-${ARCH}/helm"
 
         chmod +x "$BIN_DIR"/*
         echo "$BIN_DIR" >> "$GITHUB_PATH"
@@ -95,6 +104,7 @@ runs:
         GH_REPO: ${{ github.repository }}
         PR_NUMBER: ${{ inputs.pr_number }}
         ARGOCD_APP_DIFF_CLUSTERS: ${{ steps.login.outputs.clusters }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
       run: |
         set -eo pipefail
         "$GITHUB_ACTION_PATH/post-gh-pr-diff-comment.sh" "$PR_NUMBER"

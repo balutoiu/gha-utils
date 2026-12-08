@@ -79,14 +79,25 @@ for APP_FILE in $APP_FILES; do
     mkdir -p $DIFF_DIR
     CLUSTER_NAME="$(echo $APP_FILE | cut -d '/' -f 3)"
     export ARGOCD_EXTRA_OPTS="--argocd-context $CLUSTER_NAME"
+    APP_NAME="$(yq '.metadata.name' $APP_FILE)"
     #
-    # Get Argo CD app diff output.
+    # Get Argo CD app diff output, or for an app Argo CD doesn't have yet, the manifests it would create.
     #
     # Exit code 10 means a diff was found, anything else non-zero is an error.
     # Not 1 or 20, which the argocd CLI uses for its own errors.
     #
-    ${DIR}/show-app-diff.sh $APP_FILE > $DIFF_DIR/argo-app.diff 2>&1 && RC=0 || RC=$?
     NOTE=""
+    if ! KNOWN_APPS=$(argocd app list $ARGOCD_EXTRA_OPTS -o name 2>&1); then
+        echo "$KNOWN_APPS" > $DIFF_DIR/argo-app.diff
+        RC=1
+    elif grep -qxE "([^/]+/)?${APP_NAME}" <<< "$KNOWN_APPS"; then
+        ${DIR}/show-app-diff.sh $APP_FILE > $DIFF_DIR/argo-app.diff 2>&1 && RC=0 || RC=$?
+    else
+        ${DIR}/render-new-app.sh $APP_FILE > $DIFF_DIR/argo-app.diff 2>&1 && RC=0 || RC=$?
+        if [[ $RC -eq 10 ]]; then
+            NOTE=":new: \`${APP_NAME}\` is new on \`${CLUSTER_NAME}\`: helm template rendered these manifests from this pull request, and Argo CD would create them all."
+        fi
+    fi
     if [[ $RC -eq 0 ]]; then
         # Say so, or an empty diff reads the same as a run that printed nothing.
         TITLE="Argo CD App Diff"
