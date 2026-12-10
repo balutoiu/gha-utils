@@ -39,7 +39,7 @@ runs:
         # renovate: datasource=github-releases depName=argocd-cli packageName=argoproj/argo-cd
         ARGOCD_VERSION: v3.6.4
         # renovate: datasource=github-releases depName=gh packageName=cli/cli
-        GH_VERSION: v2.106.1
+        GH_VERSION: v2.107.0
         # renovate: datasource=github-releases depName=yq packageName=mikefarah/yq
         YQ_VERSION: v4.54.3
         # Argo CD's own helm, from hack/tool-versions.sh at ARGOCD_VERSION; helm 4.3.3 fails on charts we render.
