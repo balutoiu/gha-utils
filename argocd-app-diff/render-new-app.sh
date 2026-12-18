@@ -18,7 +18,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 APP_FILE="$1"
 UNSUPPORTED=$(yq '[(.spec.sources // [.spec.source])[] | (
     (keys - ["repoURL", "targetRevision", "chart", "path", "ref", "helm", "directory"]),
-    ((.helm // {}) | keys - ["valueFiles", "releaseName", "skipCrds"] | map("helm." + .)),
+    ((.helm // {}) | keys - ["valueFiles", "releaseName", "skipCrds", "skipSchemaValidation"] | map("helm." + .)),
     ((.directory // {}) | keys - ["recurse"] | map("directory." + .)),
     ((.helm.valueFiles // []) | map(select(test("^\\$") | not) | "value file " + .)))
 ] | flatten | unique | join(", ")' "$APP_FILE")
@@ -72,6 +72,7 @@ for ((i = 0; i < COUNT; i++)); do
         [[ -z $VALUES ]] || ARGS+=(--values "${VALUES/#\$/$WORK/ref/}")
     done < <(source_field $i 'helm.valueFiles[]')
     [[ $(source_field $i helm.skipCrds) == true ]] || ARGS+=(--include-crds)
+    [[ $(source_field $i helm.skipSchemaValidation) != true ]] || ARGS+=(--skip-schema-validation)
     RELEASE=$(source_field $i helm.releaseName)
     RELEASE=${RELEASE:-$APP_NAME}
 
