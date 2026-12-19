@@ -1,0 +1,24 @@
+name: Argo CD App Diff
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/argocd-app-diff.yaml
+      - argocd-app-diff/**
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: ShellCheck
+        run: shellcheck -x -S warning argocd-app-diff/*.sh argocd-app-diff/tests/*.sh
+
+      - name: Test
+        run: argocd-app-diff/tests/deleted-apps.sh

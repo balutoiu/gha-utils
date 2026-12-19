@@ -6,6 +6,7 @@ if [[ -z $1 ]]; then
 fi
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$DIR/lib.sh"
 
 function argocd_app_diff_markdown() {
     local DIFF_FILE="$1"
@@ -46,10 +47,30 @@ function get_modified_argo_app_files() {
         [[ -n "$CHART_DIRS" ]] && get_apps_of_charts "$CHART_DIRS"
     } | sort | uniq | while read line; do
         CLUSTER_NAME="${line%%/*}"
-        if [[ -n "$ARGOCD_APP_DIFF_CLUSTERS" && " $ARGOCD_APP_DIFF_CLUSTERS " != *" $CLUSTER_NAME "* ]]; then
-            continue
-        fi
+        is_diffed_cluster "$CLUSTER_NAME" || continue
         APP_FILE="argo-cd/apps/${line}.yaml" && [[ -f $APP_FILE ]] && echo $APP_FILE
+    done
+}
+
+function is_diffed_cluster() {
+    [[ -z "$ARGOCD_APP_DIFF_CLUSTERS" || " $ARGOCD_APP_DIFF_CLUSTERS " = *" $1 "* ]]
+}
+
+# Print "<cluster>/<app>" for each app the pull request deletes, renames or moves to another cluster.
+function get_deleted_apps() {
+    local BASE_DIR="$1"
+    local PARENTS BASE_APPS HEAD_APPS APP
+    # The checkout is the pull request's merge commit, so its first parent is the base.
+    PARENTS=$(git cat-file commit HEAD | sed -n '/^$/q; s/^parent //p')
+    if [[ $(wc -l <<< "$PARENTS") -ne 2 ]]; then
+        echo "The checkout isn't the pull request's merge commit, so deleted apps can't be found." >&2
+        return 1
+    fi
+    git_tree "https://github.com/$SELF_REPO" "$(head -n 1 <<< "$PARENTS")" "$BASE_DIR" || return
+    BASE_APPS=$(app_names "$BASE_DIR") || return
+    HEAD_APPS=$(app_names .) || return
+    comm -23 <(echo "$BASE_APPS") <(echo "$HEAD_APPS") | while read -r APP; do
+        [[ -z "$APP" ]] || ! is_diffed_cluster "${APP%%/*}" || echo "$APP"
     done
 }
 
@@ -58,19 +79,43 @@ export KUBECTL_EXTERNAL_DIFF="diff -u"
 PR_NUMBER="$1"
 DIFF_COMMENT_FILE="/tmp/gh-diff-comment.md"
 DIFF_DIR="/tmp/argo-diffs"
+BASE_DIR=$(mktemp -d)
 
 FAILED_APP_FILES=()
 
-trap 'rm -rf $DIFF_DIR $DIFF_COMMENT_FILE' EXIT
+trap 'rm -rf $DIFF_DIR $DIFF_COMMENT_FILE $BASE_DIR' EXIT
+
+if ! DELETED_APPS=$(get_deleted_apps "$BASE_DIR"); then
+    echo "::error::Finding the apps this pull request deletes failed"
+    exit 1
+fi
 
 APP_FILES=$(get_modified_argo_app_files $PR_NUMBER)
-if [[ -z "$APP_FILES" ]]; then
+if [[ -z "$APP_FILES$DELETED_APPS" ]]; then
     echo "No changes to Argo CD application files were found in this pull request."
     exit 0
 fi
 
-echo "⏳ Generating Argo CD app diffs for:"
-echo $APP_FILES | tr ' ' '\n' | sed 's/^/ - /'
+for APP in $DELETED_APPS; do
+    echo "🗑️ Processing deleted Argo CD app: $APP"
+    CLUSTER_NAME="${APP%%/*}"
+    APP_NAME="${APP#*/}"
+    export ARGOCD_EXTRA_OPTS="--argocd-context $CLUSTER_NAME"
+    if ! OUTPUT=$("${DIR}/show-deleted-app.sh" "$APP_NAME" 2>&1); then
+        echo "::error::Listing what deleting ${APP} removes failed"
+        FAILED_APP_FILES+=("$APP")
+        TITLE="Argo CD App Deletion Failed to List"
+    else
+        TITLE="Argo CD App Deleted"
+    fi
+    echo "$OUTPUT"
+    printf '## %s\n### `%s`\n\n%s\n' "$TITLE" "$APP" "$OUTPUT" > $DIFF_COMMENT_FILE
+    # The list is the only warning of a deletion, so a comment that doesn't post fails the job.
+    gh pr comment $PR_NUMBER -F $DIFF_COMMENT_FILE || FAILED_APP_FILES+=("$APP")
+done
+
+[[ -z "$APP_FILES" ]] || echo "⏳ Generating Argo CD app diffs for:"
+[[ -z "$APP_FILES" ]] || echo $APP_FILES | tr ' ' '\n' | sed 's/^/ - /'
 echo ""
 
 for APP_FILE in $APP_FILES; do

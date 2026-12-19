@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Helpers shared by show-app-diff.sh and render-new-app.sh. Source it, don't run it.
+# Helpers shared by the scripts here. Source it, don't run it.
 
 # Reduce a GitHub repo URL to "owner/repo".
 function github_repo_name() {
@@ -31,3 +31,21 @@ function git_repo_revision() {
     fi
     echo ${revision:-HEAD}
 }
+
+# Check out one revision of a repo: git_tree <url> <revision> <dir>
+function git_tree() {
+    mkdir -p "$3"
+    git -C "$3" init -q
+    git -C "$3" -c credential.helper='!gh auth git-credential' fetch -q --depth 1 "$1" "$2" || return
+    git -C "$3" checkout -q FETCH_HEAD
+}
+
+# Print "<cluster>/<app>" for each app file in a checkout. It fails on a file with no app name, which would read as a deletion.
+function app_names() (
+    set -o pipefail
+    for APP_FILE in "$1"/argo-cd/apps/*/*.yaml; do
+        [[ -f $APP_FILE ]] || continue
+        NAME=$(yq -e '.metadata.name' "$APP_FILE") || exit 1
+        echo "$(basename "$(dirname "$APP_FILE")")/$NAME"
+    done | sort -u
+)

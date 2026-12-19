@@ -9,7 +9,10 @@ description: >-
   request's branch when it aims at the branch the pull request merges into,
   and at its own revision otherwise. An app Argo CD doesn't have yet is
   rendered with helm template and shown as the manifests Argo CD would
-  create, with a Secret's values masked.
+  create, with a Secret's values masked. An app the pull request deletes is
+  shown as the live objects that go with it, those that hold data first. The
+  checkout must be the pull request's merge commit, as actions/checkout
+  leaves it by default.
 
 inputs:
   clusters:

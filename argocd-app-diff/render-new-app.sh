@@ -34,14 +34,6 @@ function source_field() {
     yq "(.spec.sources // [.spec.source]) | .[$1].$2 // \"\"" "$APP_FILE"
 }
 
-# git_tree <url> <revision> <dir>
-function git_tree() {
-    mkdir -p "$3"
-    git -C "$3" init -q
-    git -C "$3" -c credential.helper='!gh auth git-credential' fetch -q --depth 1 "$1" "$2"
-    git -C "$3" checkout -q FETCH_HEAD
-}
-
 APP_NAME=$(yq '.metadata.name' "$APP_FILE")
 CLUSTER=$(argocd cluster get $ARGOCD_EXTRA_OPTS "$(yq '.spec.destination.server' "$APP_FILE")" -o json)
 HELM_ARGS=(
