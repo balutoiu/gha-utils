@@ -60,10 +60,21 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # A rootless Docker may refuse the privileged containers that the next two steps start, as in a runner's pod. It
+      # builds with the BuildKit inside dockerd, and its runner brings the emulator for arm64.
+      - name: Check for a rootless Docker
+        id: docker
+        run: |
+          options="$(docker info --format '{{.SecurityOptions}}')"
+          [[ $options == *name=rootless* ]] && rootless=true || rootless=false
+          echo "rootless=$rootless" >> "$GITHUB_OUTPUT"
+
       - name: Set up QEMU
+        if: steps.docker.outputs.rootless != 'true'
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
 
       - name: Set up Docker Buildx
+        if: steps.docker.outputs.rootless != 'true'
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Login to Container Registry
