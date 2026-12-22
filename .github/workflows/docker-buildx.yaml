@@ -55,6 +55,7 @@ on:
 jobs:
   docker-buildx:
     runs-on: ${{ inputs.runs_on }}
+    timeout-minutes: 45
 
     steps:
       - name: Checkout
