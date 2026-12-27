@@ -6,10 +6,11 @@ description: >-
   argo-cd/helm_values/<cluster>/<app>/ and extras in argo-cd/extras/<cluster>/<app>/.
   A change under charts/<chart>/ diffs every app with a source path of
   charts/<chart>. A source of the repo under review renders at the pull
-  request's branch when it aims at the branch the pull request merges into,
-  and at its own revision otherwise. An app Argo CD doesn't have yet is
-  rendered with helm template and shown as the manifests Argo CD would
-  create, with a Secret's values masked.
+  request's branch when it aims at the branch the pull request merges into.
+  So does one at HEAD, or with no revision, when that branch is the default
+  branch or integration/*. Any other source renders at its own revision. An
+  app Argo CD doesn't have yet is rendered with helm template and shown as
+  the manifests Argo CD would create, with a Secret's values masked.
 
 inputs:
   clusters:
