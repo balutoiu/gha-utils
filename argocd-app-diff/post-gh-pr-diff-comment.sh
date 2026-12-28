@@ -34,6 +34,11 @@ function get_apps_of_charts() {
     done
 }
 
+# Print what each source of the app on stdin is, without its revision and values.
+function app_sources() {
+    yq '(.spec.sources // [.spec.source])[] | [.repoURL, .chart // "", .path // "", .ref // ""] | join("|")'
+}
+
 function get_modified_argo_app_files() {
     local PR_NUMBER="$1"
     local CHANGED_FILES CHART_DIRS
@@ -82,6 +87,7 @@ for APP_FILE in $APP_FILES; do
     APP_NAME="$(yq '.metadata.name' $APP_FILE)"
     #
     # Get Argo CD app diff output, or for an app Argo CD doesn't have yet, the manifests it would create.
+    # argocd app diff renders the sources that the live app has, so it can't show an added, removed or moved one.
     #
     # Exit code 10 means a diff was found, anything else non-zero is an error.
     # Not 1 or 20, which the argocd CLI uses for its own errors.
@@ -91,7 +97,17 @@ for APP_FILE in $APP_FILES; do
         echo "$KNOWN_APPS" > $DIFF_DIR/argo-app.diff
         RC=1
     elif grep -qxE "([^/]+/)?${APP_NAME}" <<< "$KNOWN_APPS"; then
-        ${DIR}/show-app-diff.sh $APP_FILE > $DIFF_DIR/argo-app.diff 2>&1 && RC=0 || RC=$?
+        if ! LIVE_APP=$(argocd app get $ARGOCD_EXTRA_OPTS $APP_NAME -o json 2>&1); then
+            echo "$LIVE_APP" > $DIFF_DIR/argo-app.diff
+            RC=1
+        elif [[ "$(app_sources <<< "$LIVE_APP")" != "$(app_sources < $APP_FILE)" ]]; then
+            ${DIR}/render-new-app.sh $APP_FILE > $DIFF_DIR/argo-app.diff 2>&1 && RC=0 || RC=$?
+            if [[ $RC -eq 10 ]]; then
+                NOTE=":twisted_rightwards_arrows: This pull request changes the sources of \`${APP_NAME}\` on \`${CLUSTER_NAME}\`, which Argo CD can't diff. These are all manifests of the app as helm template rendered them from this pull request, also those that are live already."
+            fi
+        else
+            ${DIR}/show-app-diff.sh $APP_FILE > $DIFF_DIR/argo-app.diff 2>&1 && RC=0 || RC=$?
+        fi
     else
         ${DIR}/render-new-app.sh $APP_FILE > $DIFF_DIR/argo-app.diff 2>&1 && RC=0 || RC=$?
         if [[ $RC -eq 10 ]]; then

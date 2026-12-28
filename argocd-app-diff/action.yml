@@ -10,7 +10,8 @@ description: >-
   So does one at HEAD, or with no revision, when that branch is the default
   branch or integration/*. Any other source renders at its own revision. An
   app Argo CD doesn't have yet is rendered with helm template and shown as
-  the manifests Argo CD would create, with a Secret's values masked.
+  the manifests Argo CD would create, with a Secret's values masked. So is
+  one whose list of sources changes, since Argo CD can't diff that.
 
 inputs:
   clusters:
