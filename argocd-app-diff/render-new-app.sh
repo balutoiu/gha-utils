@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Renders an app Argo CD doesn't have yet with helm template, as added files with Secrets masked.
+# Renders an app Argo CD doesn't have yet, or whose sources change, with helm template, as added files with Secrets masked.
 # It renders only the source fields the gitops repos use, and fails on any other.
 # The cluster's API versions from Argo CD keep a chart's .Capabilities checks true to the cluster.
 # Usage: render-new-app.sh <path-to-argo-app-file>
@@ -95,7 +95,7 @@ for ((i = 0; i < COUNT; i++)); do
     echo "---"
 done >"$WORK/manifests.yaml"
 
-echo "# $APP_NAME is new: helm template rendered it from the pull request."
+echo "# helm template rendered $APP_NAME from the pull request."
 printf '%s\n' "${SOURCES[@]}"
 yq -N 'select(.) | ((select(.kind | test("List$")) | .items[]) // .) |
     (select(.kind == "Secret" and has("data")) | .data[]) = "++++++++" |
